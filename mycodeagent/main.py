@@ -1,11 +1,12 @@
 import json
 from config import WORKDIR, SKILLS_DIR, ENVIRONMENT_PROMPT
-from llm import call_llm
+from llm import call_llm, jsonify_tool_calls
 from tools import BASE_TOOLS, BASE_HANDLERS, execute_tool
 from hooks import trigger_hooks
 from todo import TodoManager, TODO_WRITE_TOOL
 from subagent import run_subagent, SPAWN_SUBAGENT_TOOL
 from skill import SkillLoader, LOAD_SKILL_TOOL
+from compact import tool_result_budget, snip_compact
 
 
 TODO = TodoManager()
@@ -30,18 +31,21 @@ SYSTEM = (
 )
 
 
-def agent_loop(messages: list):
+def agent_loop(messages: list, active_request: str):
     loop_cnt = 0
     while True:
         loop_cnt += 1
         print(f"\033[90m[MAIN] loop {loop_cnt}.\033[0m")
+        
+        # 不放在tool_result_budget后而放在开头是为了避免上一轮没调用tool_call而导致没有压缩
+        messages[:] = snip_compact(messages, active_request)
         
         message = call_llm(TOOLS, messages)
         
         messages.append({
             "role": message.role, 
             "content": message.content, 
-            "tool_calls": message.tool_calls
+            "tool_calls": jsonify_tool_calls(message.tool_calls)
         })
         
         tool_calls = message.tool_calls
@@ -54,6 +58,7 @@ def agent_loop(messages: list):
             return
         
         used_todo = False
+        tool_call_ids = []
         for tool_call in tool_calls:
             name = tool_call.function.name
             args = json.loads(tool_call.function.arguments)
@@ -61,6 +66,7 @@ def agent_loop(messages: list):
             if name == "todo_write":
                 used_todo = True
             
+            tool_call_ids.append(tool_call.id)
             output = execute_tool(TOOL_HANDLERS, name, args)
             messages.append({
                 "role": "tool",
@@ -75,6 +81,8 @@ def agent_loop(messages: list):
                 "role": "user",
                 "content": remind
             })
+        
+        messages = tool_result_budget(messages, tool_call_ids)
 
 
 if __name__ == "__main__":
@@ -90,10 +98,9 @@ if __name__ == "__main__":
         
         history.append({"role": "user", "content": query})
         
-        agent_loop(history)
+        agent_loop(history, query)
         
         message = history[-1]
         if message.get("content"):
             print(message["content"])
         print()
-

@@ -14,3 +14,9 @@ def call_llm(tools, messages):
         parallel_tool_calls=True,
     )
     return response.choices[0].message
+
+
+def jsonify_tool_calls(tool_calls):
+    if tool_calls:
+        return [call.model_dump(mode="json", exclude_none=True) for call in tool_calls]
+    return None
